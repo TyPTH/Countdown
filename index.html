@@ -188,7 +188,7 @@ function act(a,from){
   if(a==='heart')for(let i=0;i<8;i++)fx.push({type:'heart',x:p.x+(Math.random()-.5)*.1,y:p.y-.08-Math.random()*.08,l:0});
 }
 (async()=>{
-  room=window.Peer?makeRoom():null;
+  await 0;room=window.Peer?makeRoom():null;
   if(!room){$('#status').textContent='โหลดระบบเชื่อมต่อไม่ได้ เช็กเน็ตแล้วรีเฟรช';return}
   send({});
   room.onPeers(({peers})=>{
