@@ -47,7 +47,7 @@ button{cursor:pointer;font-weight:700}
 <button data-a="heart">ส่งหัวใจ</button>
 <button data-a="snow">ปาหิมะ</button>
 </footer>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 addEventListener('hashchange',()=>location.reload());
 const $=s=>document.querySelector(s),cv=$('#c'),g=cv.getContext('2d');
@@ -188,7 +188,7 @@ function act(a,from){
   if(a==='heart')for(let i=0;i<8;i++)fx.push({type:'heart',x:p.x+(Math.random()-.5)*.1,y:p.y-.08-Math.random()*.08,l:0});
 }
 (async()=>{
-  await 0;room=window.Peer?makeRoom():null;
+  await 0;room=window.mqtt?makeRoom():null;
   if(!room){$('#status').textContent='โหลดระบบเชื่อมต่อไม่ได้ เช็กเน็ตแล้วรีเฟรช';return}
   send({});
   room.onPeers(({peers})=>{
@@ -204,7 +204,7 @@ function act(a,from){
       seen[id]=s.k;
     }
     render();
-    $('#status').textContent=full?'ห้องนี้มีครบสองคนแล้ว':others.length?'อยู่ด้วยกันแล้ว':'รอแฟนเข้ามา…';
+    $('#status').textContent=full?'ห้องนี้มีครบสองคนแล้ว':others.length?'อยู่ด้วยกันแล้ว':'รอแฟนเข้ามา… (รุ่น 3)';
   },()=>{$('#status').textContent='การเชื่อมต่อหลุด ลองรีเฟรชหน้า'});
 })();
 const rand=()=>Math.random().toString(36).slice(2,10);
@@ -218,43 +218,20 @@ $('#invite').onclick=async e=>{
   catch(_){prompt('คัดลอกลิงก์นี้ส่งให้แฟน',location.href)}
 };
 function makeRoom(){
-  const room='cd2027-'+code;
-  let peer,conn=null,cb=()=>{},theirsNow=null,isHost=true,partnerId='',tries=0,timer=0;
-  const emit=()=>{const list=[{kind:'viewer',peer:'self',sameTab:true,presence:me}];if(theirsNow)list.push({kind:'viewer',peer:'partner',presence:theirsNow});cb({peers:list})};
-  const push=()=>{if(conn&&conn.open)conn.send(me)};
-  function drop(){const old=conn;conn=null;theirsNow=null;if(old)old.close()}
-  function wire(c){
-    conn=c;
-    c.on('open',()=>{tries=0;push()});
-    c.on('data',d=>{if(c===conn&&d&&typeof d==='object'){theirsNow=d;emit()}});
-    c.on('close',()=>{if(c!==conn)return;conn=null;theirsNow=null;emit();if(!isHost)later(join)});
-  }
-  function later(f){clearTimeout(timer);timer=setTimeout(f,2000+Math.random()*2000)}
-  function join(){
-    if(conn&&conn.open)return;
-    if(++tries>3)return start(true);
-    drop();wire(peer.connect(room,{metadata:myId}));
-    clearTimeout(timer);timer=setTimeout(join,7000);
-  }
-  function start(asHost){
-    clearTimeout(timer);drop();if(peer)peer.destroy();
-    isHost=asHost;tries=0;
-    const me2=peer=asHost?new Peer(room):new Peer();
-    const on=(ev,f)=>me2.on(ev,x=>{if(me2===peer)f(x)});
-    on('open',()=>{emit();if(!isHost)join()});
-    on('connection',c=>{
-      if(conn&&conn.open&&c.metadata!==partnerId){c.on('open',()=>c.close());return}
-      partnerId=c.metadata;const old=conn;wire(c);if(old)old.close();
-    });
-    on('disconnected',()=>later(()=>{if(me2===peer&&!me2.destroyed&&me2.disconnected)me2.reconnect()}));
-    on('error',e=>{
-      if(isHost&&e.type==='unavailable-id')start(false);
-      else if(!isHost&&e.type==='peer-unavailable')later(()=>start(true));
-      else later(()=>start(isHost));
-    });
-  }
-  start(true);
-  return{presence:()=>{push();return Promise.resolve()},onPeers:f=>{cb=f;emit()}};
+  const topic='typcountdown2027/'+code,id=rand();
+  let cb=()=>{},partner=null,heard=0,queued=false;
+  const client=mqtt.connect('wss://broker.emqx.io:8084/mqtt',{reconnectPeriod:2000,connectTimeout:8000});
+  const emit=()=>{const list=[{kind:'viewer',peer:'self',sameTab:true,presence:me}];if(partner)list.push({kind:'viewer',peer:partner.id,presence:partner});cb({peers:list})};
+  const push=()=>{if(queued||!client.connected)return;queued=true;setTimeout(()=>{queued=false;client.publish(topic,JSON.stringify({...me,id}))},120)};
+  client.on('connect',()=>client.subscribe(topic,()=>{emit();push()}));
+  client.on('message',(_,m)=>{
+    let d;try{d=JSON.parse(String(m))}catch(e){return}
+    if(!d||d.id===id||!d.t||(partner&&partner.id!==d.id))return;
+    const fresh=!partner;partner=d;heard=Date.now();emit();if(fresh)push();
+  });
+  client.on('error',()=>{$('#status').textContent='ต่อเซิร์ฟเวอร์ไม่ติด ลองสลับเน็ตแล้วรีเฟรช'});
+  setInterval(()=>{if(partner&&Date.now()-heard>15000){partner=null;emit()}push()},2000);
+  return{presence:()=>{push();return Promise.resolve()},onPeers:f=>{cb=f}};
 }
 const flakes=Array.from({length:90},()=>[Math.random(),Math.random(),1+Math.random()*2]);
 function text(s,x,y,size,col){g.font=`700 ${size}px Mali,sans-serif`;g.textAlign='center';g.fillStyle=col;g.fillText(s,x,y)}
